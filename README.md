@@ -33,8 +33,6 @@ AI coding agents and developer workflows on Windows pay a brutal tax on every sh
 
 ## Performance Benchmarks
 
-Measured on **Windows 11 · AMD Ryzen 7 9700X (8C/16T) · Go 1.26.8 (`CGO_ENABLED=0`)**:
-
 ### Cold-Start Latency (`echo hi`, 25 runs after warmup)
 
 | Shell / Runner | p50 | p95 | Relative Speed |
