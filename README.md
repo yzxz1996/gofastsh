@@ -10,6 +10,8 @@
 [![MCP](https://img.shields.io/badge/MCP-Stdio%20JSON--RPC%202.0-6E56CF)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+**English** | [简体中文](README_CN.md)
+
 *`1.39 µs` in-process Bash · `134,369 QPS` MCP stdio burst · `7.72 ms` cold-start shim (matching `cmd.exe`) · Zero Docker, Zero C/C++ toolchain*
 
 </div>
