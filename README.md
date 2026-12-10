@@ -1,101 +1,191 @@
+<div align="center">
+
 # gofastsh
 
-A fast, rock-solid **pure-Go (`CGO_ENABLED=0`)** native Windows 10/11 command runner, real POSIX shell engine, SSRF-safe web distiller, and 3-tool MCP server compiled into a single standalone `.exe`.
+**Near-zero-overhead Windows POSIX shell engine, AppContainer sandbox, drop-in `bash` shim & 3-tool MCP server — in pure Go.**
 
-## Why Go (and how `gofastsh` fixes common stability pitfalls)
+[![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![CGO](https://img.shields.io/badge/CGO-0%20(Pure%20Go)-brightgreen)]()
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20amd64-0078D6?logo=windows&logoColor=white)]()
+[![MCP](https://img.shields.io/badge/MCP-Stdio%20JSON--RPC%202.0-6E56CF)]()
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-1. **Real POSIX Fidelity — Zero Silent Exit-0 Wrong Outputs:** Uses [`mvdan.cc/sh/v3`](https://github.com/mvdan/sh) (`LangBash`) for real parameter expansion (`${var:-default}`, `${#var}`), arithmetic (`$(( ))`), quoting, pipes, and loops, paired with strictly fail-closed Tier-0 built-ins (`rg`, `fd`, `outline`, `slice`, `cat`, `head`, `tail`, `wc`, `diff`, `fetch`). Unknown flags automatically delegate to external binaries instead of silently returning wrong output with exit code `0`.
-2. **AV-Clean Win32 Job Object Spawning (`PROC_THREAD_ATTRIBUTE_JOB_LIST`):** Binds child processes atomically into `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` inside `CreateProcessW` **without** `CREATE_SUSPENDED` + `ResumeThread`, avoiding Process Hollowing antivirus false positives.
-3. **Idle-Drain Orphan Pipe Cutoff:** If a background grandchild keeps stdout/stderr open after the main process exits, `gofastsh` finishes draining active bytes and cleanly detaches after `150ms` of silence instead of hanging `25–60s`, while tracking the Job Object in `session` for clean termination.
-4. **Write-Barrier-Coherent Workspace Cache:** 16-way sharded bounded cache combining Win32 `ReadDirectoryChangesW` invalidation (with automatic dead-watcher eviction), synchronous write-barrier epochs after external commands/redirections, `os.Stat` `(ModTime, Size)` verification on `ReadFile`, and zero-syscall watched snapshots for bulk scans (`rg`/`outline`/`WalkDirCached`, automatically disabled when watchers are off).
-5. **Non-UTF-8 Windows Console Safety:** Zero-copy UTF-8 fast path with automatic Windows ACP/OEM fallback (`CP936`/`GBK`, `GB18030`, `CP950`, `CP932`, `CP949`, `CP1252`).
-6. **SSRF-Safe Web Distillation & Error-Preserving Output Filter:** Blocks IMDS (`169.254.169.254`), RFC1918, CGNAT, link-local, DNS rebinding, and cross-origin loopback redirects (while gracefully supporting TUN Fake-IP `198.18.0.0/15` for validated public hostnames), distills HTML to `<8.8 KB` line-numbered structural maps with 1-hour local cache (`--section`, `--query`, `--find`, `--lines`), and preserves stack traces / failing lines when trimming huge outputs.
-7. **Lean 3-Tool MCP Server & Non-Intrusive Installer:** Strictly 3 tools (`run`, `run_batch`, `session`, ~1.5 KB schema), optional `--root` canonical path fence, honest local `127.0.0.1` dashboard (`gofastsh ui`), and reversible `.gofastsh.bak` installer with **zero punitive deny hooks**.
-8. **Win32 AppContainer Kernel Sandbox (`--sandbox` / `--sandbox --sandbox-net`):** Runs external processes (`cmd`, `powershell`, `python`, `curl`, etc.) inside a real Windows 10/11 AppContainer (`gofastsh.sandbox.v1`, Low Mandatory Level `S-1-16-4096`) with zero Docker and zero VMs — kernel-enforced `Access is denied` outside `--root` and offline by default (`--sandbox-net` requires `--sandbox` and grants `S-1-15-3-1` internet capability while keeping filesystem locked). Clean up workspace ACL anytime with `gofastsh sandbox-revoke <dir>`.
-9. **Transparent Shell Shim (`fastsh-sh.exe`) & Full Git Bash Parity:** Drop-in `bash.exe` / `sh.exe` replacement supporting `-c`, `-lc`, `-ec`, `-o pipefail`, `-s`, script files (including `/tmp/...` & `${BASH_SOURCE[0]}` stacks across `source`/nested `source`/functions), native `PIPESTATUS` across pipelines/compound commands/traps, `fd >= 3` redirections (`exec 3>`, `read -u 3`, `3>&1 1>&2 2>&3`, `{fd}>file`, `<>`, `dup2`), numeric `$!` (real Windows OS PID for external background jobs), `$0` (`/usr/bin/bash` or explicit `<arg0>`), Bash identity variables (`$BASH`, `$BASH_VERSION`, `$BASH_VERSINFO`, `$BASH_SUBSHELL`, `$BASHPID`, `$OSTYPE`, `$HOSTTYPE`, `$MACHTYPE`, `$MSYSTEM`, `$SHELL`, `$SHLVL`, `$UID`, `$EUID`, `$HOSTNAME`), virtual POSIX `pwd` / `pwd -P` / `$PWD` / `$HOME` / `~`, `[[ ... ]]` unary & binary path tests (`/tmp/...`, `/d/...`, `/c/...`, `~`, `/usr/bin/...`, `/dev/null`, `C:\...`, `-x` for `.exe`/`#!`), positional params (`$1`, `$2`), `--version`, full `stdin` piping/heredocs, live streaming output, automatic `<Git>\usr\bin` PATH & `#!` shebang resolution, AST fail-closed fallback to real Git Bash (for `<(...)` process substitution, `extglob`, `mapfile`, login profiles), and interactive TTY passthrough. Point `CLAUDE_CODE_GIT_BASH_PATH`, `OPENCODE_GIT_BASH_PATH`, or OpenCode's `"shell"` config key at `fastsh-sh.exe` (`GOFASTSH_SHIM_PASSTHROUGH=1` bypasses directly to real Git Bash).
-10. **Near-Zero-Overhead Engine & MCP Hot Path:** Pooled `*interp.Runner` (guarded by runtime background-job tracking) + `syntax.Parser` + bounded AST cache, immutable `O(1)` `fastEnviron` snapshot, write-barrier-verified `cwd` cache, O(1) zero-alloc ring-buffer + async buffered telemetry (`NewAsyncStore`), single-pass MCP `tools/call` decoding & direct JSON encoding, pre-serialized discovery/list/ping responses, and zero-alloc `CollapseProgress` fast path:
-    - In-process Bash engine: **`1.39 µs/op`** (`601 B`, 13 allocs) single-threaded / **`460 ns/op`** (`2.17M cmd/s`) parallel.
-    - In-process MCP `tools/call`: **`2.69 µs/op`** (`1,444 B`, 29 allocs).
-    - Live `gofastsh.exe mcp` over Windows stdio pipes: **`29.6 µs` p50 (`25,666 QPS`)** for `tools/call` `echo hi`, **`31.0 µs` p50 (`23,652 QPS`)** for cached `cat`, **`12.9 µs` p50 (`37,983 QPS`)** for `tools/list`, **`134,369 QPS`** (`3.72 ms`) for 500x pipelined concurrent burst.
-    - Cold-start `fastsh-sh.exe -c 'echo hi'`: **`7.72 ms` p50** (on par with native Windows `cmd.exe`'s `7.71 ms`; **2.71x faster** than Git Bash `20.93 ms` and **22x faster** than PowerShell `176.3 ms`).
+*`1.39 µs` in-process Bash · `134,369 QPS` MCP stdio burst · `7.72 ms` cold-start shim (matching `cmd.exe`) · Zero Docker, Zero C/C++ toolchain*
+
+</div>
+
+---
+
+## Why `gofastsh`?
+
+AI coding agents and developer workflows on Windows pay a brutal tax on every shell call: **20–25 ms** per Git Bash spawn, **170–250 ms** per PowerShell spawn, silent `CP936/GBK` mojibake, orphaned grandchild pipes that hang for 30+ seconds, and antivirus false positives from naive process-suspension wrappers.
+
+`gofastsh` solves all of them in two standalone static Windows binaries (`gofastsh.exe` and `fastsh-sh.exe`) with **real Bash fidelity** and **kernel-level isolation**:
+
+- **Real POSIX/Bash Semantics, Zero Silent Exit-0 Wrong Outputs:** Powered by a vendored & extended [`mvdan.cc/sh/v3`](https://github.com/mvdan/sh) (`LangBash`) runtime with native `PIPESTATUS`, `BASH_SOURCE` call stacks, `fd >= 3` redirections (`exec 3>`, `read -u 3`, `3>&1 1>&2 2>&3`, `{fd}>file`, `<>`), numeric OS `$!` PIDs, virtual POSIX paths (`$PWD`, `$HOME`, `~`, `/tmp`, `[[ ... ]]`), and **fail-closed** Tier-0 built-ins (`rg`, `fd`, `outline`, `slice`, `cat`, `head`, `tail`, `wc`, `diff`, `fetch`).
+- **AV-Clean Win32 Job Objects & Orphan Pipe Cutoff:** Spawns external commands atomically into `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` via `PROC_THREAD_ATTRIBUTE_JOB_LIST` (no `CREATE_SUSPENDED` + `ResumeThread` Process Hollowing pattern), and cleanly detaches orphaned grandchild pipes after `150 ms` of idle silence.
+- **Native Win32 AppContainer Kernel Sandbox (`--sandbox`):** Real Windows 10/11 Low Mandatory Level kernel sandboxing (`S-1-16-4096`) with **zero Docker and zero VMs** — filesystem locked to `--root` and offline by default (`--sandbox-net` opts into outbound internet).
+- **Drop-In Transparent `bash` Shim (`fastsh-sh.exe`):** Point `CLAUDE_CODE_GIT_BASH_PATH` or any tool's bash path directly at `fastsh-sh.exe`. Standard scripts execute in-process at `cmd.exe` cold-start speed; exotic GNU Bash constructs (`<(...)`, `extglob`, `mapfile`, interactive TTYs) fail closed transparently to real Git Bash.
+
+---
+
+## Performance Benchmarks
+
+Measured on **Windows 11 · AMD Ryzen 7 9700X (8C/16T) · Go 1.26.8 (`CGO_ENABLED=0`)**:
+
+### Cold-Start Latency (`echo hi`, 25 runs after warmup)
+
+| Shell / Runner | p50 | p95 | Relative Speed |
+|---|---:|---:|---|
+| **`fastsh-sh.exe -c 'echo hi'`** | **`7.72 ms`** | **`8.57 ms`** | **On par with `cmd.exe` · 2.71× faster than Git Bash · 22.8× faster than PowerShell** |
+| Windows `cmd.exe /d /c echo hi` | `7.71 ms` | `8.42 ms` | Native OS `CreateProcessW` baseline |
+| Git Bash (`bash.exe -c 'echo hi'`) | `20.93 ms` | `21.62 ms` | MSYS2/Cygwin fork emulation overhead |
+| Windows PowerShell (`-NoLogo -NoProfile`) | `176.3 ms` | — | .NET CLR cold startup (`gofastsh doctor` baseline) |
+
+### In-Process Engine & Live Stdio MCP Throughput
+
+| Workload | Latency | Throughput / Allocs |
+|---|---|---|
+| In-process `Engine.Run("echo hi")` (1 thread) | **`1.39 µs/op`** | `601 B/op` · `13 allocs/op` |
+| In-process `Engine.Run("echo hi")` (16 threads) | **`460 ns/op`** | **`2.17M cmd/s`** |
+| In-process `Engine.Run("cat ...")` (warm cache) | **`13.7 µs/op`** | `2,636 B/op` · `30 allocs/op` |
+| In-process MCP `tools/call` (`echo hi`) | **`2.69 µs/op`** | `1,444 B/op` · `29 allocs/op` |
+| Live `gofastsh.exe mcp` `tools/call` `echo hi` (1000× stdio) | **`29.6 µs` p50** | **`25,666 QPS`** |
+| Live `gofastsh.exe mcp` `tools/call` cached `cat` (500× stdio) | **`31.0 µs` p50** | **`23,652 QPS`** |
+| Live `gofastsh.exe mcp` `tools/list` (500× stdio) | **`12.9 µs` p50** | **`37,983 QPS`** |
+| Live `gofastsh.exe mcp` 500× pipelined concurrent burst | **`3.72 ms` total** | **`134,369 QPS`** |
+
+---
+
+## Comparison: `gofastsh` (Go) vs Rust-Based Shell Runners (e.g. `fastsh`)
+
+`gofastsh` was inspired by the vision of Rust-based Windows agent shell accelerators such as [`QwinkleTee/fastsh`](https://github.com/QwinkleTee/fastsh), but deliberately chose **pure Go** to optimize for **POSIX correctness, Windows kernel/AV stability, build simplicity, and concurrent MCP throughput**.
+
+| Dimension | `gofastsh` (Pure Go) | Rust `fastsh` / Custom Rust Runners |
+|---|---|---|
+| **Shell Parser & Bash Fidelity** | Real AST interpreter (`mvdan.cc/sh/v3` `LangBash`) with `PIPESTATUS`, `BASH_SOURCE` stack, `fd >= 3`, numeric `$!`, `[[ ... ]]`, virtual POSIX `$PWD`/`$HOME`, plus **AST fail-closed fallback** to Git Bash | Often custom/partial parsers or heuristic built-ins; complex quoting, parameter expansion, `fd >= 3`, or nested pipelines risk silent exit-0 wrong outputs |
+| **Built-in Fallback Policy** | **Strictly fail-closed**: unknown flags/modes immediately delegate to the real external binary (`rg`, `grep`, `cat`, `diff`, etc.) | Partial flag coverage can silently ignore unrecognized flags or diverge from GNU behavior |
+| **Win32 Process & AV Safety** | Atomic `PROC_THREAD_ATTRIBUTE_JOB_LIST` + `HANDLE_LIST` inside `CreateProcessW` — **zero** `CREATE_SUSPENDED` / `ResumeThread` (avoids Process Hollowing AV alerts) | Commonly relies on `CREATE_SUSPENDED` + `AssignProcessToJobObject` + `ResumeThread` (frequently flagged by Windows AV heuristics) or lacks Job Object process-tree cleanup |
+| **Orphan Grandchild Pipe Hangs** | Built-in **150 ms idle-drain cutoff** + tracked Job Object session table (`session` tool) | Background grandchildren holding stdout/stderr handles often stall callers until timeout |
+| **Kernel Sandboxing** | Native Windows 10/11 **AppContainer** (`--sandbox` / `--sandbox-net`), offline by default, zero Docker/VM | Usually path-prefix checks only or requires external container/sandbox tooling |
+| **Cache Coherence** | 16-way sharded bounded cache + Win32 `ReadDirectoryChangesW` (auto-evicting dead watchers) + synchronous write-barrier epochs + `os.Stat` verification | Simple TTL/mtime caches or no cross-command write barrier, risking stale reads right after external writes |
+| **Build & Toolchain** | `CGO_ENABLED=0 go build` in **~1–2 s**, zero C/C++/MSVC dependencies | Requires MSVC Build Tools + LLVM linker; cold release compiles take minutes |
+| **MCP Concurrency Model** | Native goroutines + pooled `*interp.Runner` + O(1) ring-buffer async telemetry (`134K QPS` pipelined burst, zero async-ecosystem split) | `tokio` async runtime + blocking Win32 FFI bridging (`spawn_blocking`) adds architectural complexity |
+| **Where Rust Still Wins** | Go binaries include the Go runtime (`~10 MB` per static `.exe`) and use GC | Rust produces smaller binaries (`~2–4 MB`) with zero-GC deterministic latency for multi-GB streaming workloads (e.g. native `ripgrep`/`fd`, which `gofastsh` happily delegates to!) |
+
+---
+
+## Core Architecture
+
+```mermaid
+flowchart LR
+    Caller["AI Agent / CLI / Editor"] --> Entry["gofastsh.exe (CLI & MCP) / fastsh-sh.exe (Shim)"]
+    Entry --> Gate{"AST Pre-Check & Policy"}
+    Gate -- "Exotic GNU Bash & no --root/--sandbox" --> GitBash["Real Git Bash Passthrough"]
+    Gate -- "Standard POSIX/Bash" --> Tier0["Tier-0: Pooled mvdan/sh + Fail-Closed Built-ins + WorkspaceCache"]
+    Tier0 -- "--shell powershell | gitbash" --> Tier1["Tier-1: Persistent Warm Shell Pool"]
+    Tier0 -- "External command / unknown flag" --> Tier2["Tier-2: Win32 Job Object + AppContainer Sandbox + Idle-Drain Cutoff"]
+    Tier2 -- "Sync Write Barrier" --> Tier0
+    Tier0 --> Filter["ANSI/Progress Filter + Error-Preserving Trim & Spill + GBK Decode"]
+```
+
+### Key Features
+
+1. **Fail-Closed Tier-0 Built-ins:** `rg`, `fd`, `outline`, `slice`, `cat`, `head`, `tail`, `wc`, `diff`, `basename`, `dirname`, `date`, `whoami`, `hostname`, `env`, `printenv`, `fetch` — backed by a 16-way sharded `WorkspaceCache` with synchronous write barriers.
+2. **Non-UTF-8 Windows Console Safety:** Zero-copy UTF-8 fast path with automatic Windows ACP/OEM fallback (`CP936`/`GBK`, `GB18030`, `CP950`, `CP932`, `CP949`, `CP1252`).
+3. **SSRF-Safe Web Distiller (`fetch`):** Blocks cloud IMDS (`169.254.169.254`), RFC1918, CGNAT, link-local, DNS rebinding, and cross-origin loopback redirects (while supporting TUN Fake-IP `198.18.0.0/15` for validated public hostnames), distilling HTML into `<8.8 KB` line-numbered structural maps with 1-hour local cache (`--section`, `--query`, `--find`, `--lines`).
+4. **Error-Preserving Output Filter:** Strips ANSI escapes, collapses progress-bar spam with a zero-alloc fast path, preserves head + error/stacktrace lines + tail when capping huge outputs, and spills full raw logs to disk.
+5. **Ultra-Lean 3-Tool MCP Server:** Exposes strictly 3 tools (`run`, `run_batch`, `session`; ~1.5 KB total schema, zero `anyOf`/`oneOf` bloat), supports concurrent non-blocking `tools/call` + `notifications/cancelled`, optional `--root` canonical path fencing, local `127.0.0.1` observability dashboard (`gofastsh ui`), and reversible `.gofastsh.bak` MCP wiring (`gofastsh install`) with **zero punitive deny hooks**.
+
+---
 
 ## Quickstart
 
+### 1. Build Static Binaries (Pure Go, No CGO / MSVC Needed)
+
 ```powershell
-# Build standalone static Windows binaries (no CGO / no gcc needed)
-$env:CGO_ENABLED="0"
+$env:CGO_ENABLED = "0"
 go build -trimpath -ldflags="-s -w" -o gofastsh.exe ./cmd/gofastsh
 go build -trimpath -ldflags="-s -w" -o fastsh-sh.exe ./cmd/fastsh-sh
+```
 
-# Run live hardware & stability self-diagnostics
+### 2. Verify Stability & Benchmarks on Your Machine
+
+```powershell
 .\gofastsh.exe doctor
+```
 
-# Run an untrusted command inside the real Win32 AppContainer kernel sandbox (offline)
-.\gofastsh.exe run --root D:\path\to\project --sandbox "cmd /c type README.md"
+Runs 5 live hardware checks: 50× micro-command benchmark vs cold PowerShell, POSIX fidelity, write-barrier cache coherence, CP936/GBK decoding, orphan grandchild pipe-stall recovery, and AppContainer sandbox availability.
 
-# Use fastsh-sh.exe as a transparent bash replacement (e.g. for Claude Code)
-$env:CLAUDE_CODE_GIT_BASH_PATH = "C:\path\to\gofastsh\fastsh-sh.exe"
-.\fastsh-sh.exe -lc 'echo $((6 * 7))'
+### 3. Run Commands, Batches, Web Fetch & Kernel Sandbox
 
-# Run POSIX commands, Tier-0 search/outline, or warm PowerShell/Git Bash
+```powershell
+# Tier-0 POSIX & built-in code exploration
 .\gofastsh.exe run "echo $(( 2 + 3 * 4 ))"
 .\gofastsh.exe run "outline --match 'func New' internal"
-.\gofastsh.exe run --shell gitbash "uname -a"
 .\gofastsh.exe batch "fd -e go internal | wc -l" "git --version" "go version"
 
-# Smart web fetch & cached section drilldown
-.\gofastsh.exe run "fetch https://raw.githubusercontent.com/QwinkleTee/fastsh/main/README.md"
-.\gofastsh.exe run "fetch --section Security https://raw.githubusercontent.com/QwinkleTee/fastsh/main/README.md"
+# Warm PowerShell / Git Bash pools
+.\gofastsh.exe run --shell gitbash "uname -a"
+.\gofastsh.exe run --shell powershell '$PSVersionTable.PSVersion.ToString()'
 
-# Preview safe MCP installation (Antigravity, Claude Code, Cursor, Codex, OpenCode)
+# Win32 AppContainer kernel sandbox (locked to --root, offline by default; add --sandbox-net for internet)
+.\gofastsh.exe run --root C:\path\to\project --sandbox "cmd /c type README.md"
+.\gofastsh.exe sandbox-revoke C:\path\to\project
+
+# SSRF-safe web fetch & cached section drilldown
+.\gofastsh.exe run "fetch https://raw.githubusercontent.com/yzxz1996/gofastsh/main/README.md"
+.\gofastsh.exe run "fetch --section Quickstart https://raw.githubusercontent.com/yzxz1996/gofastsh/main/README.md"
+```
+
+### 4. Drop-In Transparent Bash Shim (`fastsh-sh.exe`)
+
+```powershell
+# Point Claude Code or any Bash-based runner at fastsh-sh.exe
+$env:CLAUDE_CODE_GIT_BASH_PATH = "C:\path\to\gofastsh\fastsh-sh.exe"
+
+# Works identically to bash for -c, -lc, -euo pipefail, scripts, stdin, fd>=3, PIPESTATUS, BASH_SOURCE
+.\fastsh-sh.exe -lc 'true | false | true; echo "${PIPESTATUS[*]}"'
+
+# Instant escape hatch to bypass directly to real Git Bash
+$env:GOFASTSH_SHIM_PASSTHROUGH = "1"
+```
+
+### 5. MCP Server & Local Observability
+
+```powershell
+# Preview & wire MCP config safely (Antigravity, Claude Code, Cursor, Codex, OpenCode)
 .\gofastsh.exe install --dry-run
+.\gofastsh.exe install --only claude-code
 
-# Wire OpenCode MCP server (+ optional progressive-disclosure Agent Skill)
-.\gofastsh.exe install --only opencode --with-skill
-opencode mcp list
-
-# Optional: accelerate OpenCode's built-in bash tool transparently via fastsh-sh.exe
-$env:OPENCODE_GIT_BASH_PATH = "C:\path\to\gofastsh\fastsh-sh.exe"
-
-# Local honest observability dashboard (127.0.0.1 only)
+# Launch local CSRF-protected observability dashboard (127.0.0.1 only)
 .\gofastsh.exe ui
 ```
 
-## OpenCode V2 Integration
+---
 
-`gofastsh` is built natively for **OpenCode V2** (while remaining compatible with OpenCode `1.19+` and offering `--only opencode-v1` for older V1 builds):
-
-1. **Native V2 MCP Server (`gofastsh install --only opencode`):**
-   - Writes the canonical V2 `mcp.servers.gofastsh` entry (`Mcp.LocalConfigEncoded`) into `%USERPROFILE%\.config\opencode\opencode.json` with `type: "local"`, `codemode: false` (exposes 3 ultra-lean tools directly without Code Mode JS wrapper overhead), `protocol: "auto"`, and structured `timeout: { startup: 30000, catalog: 30000, execution: 120000 }`.
-   - Automatically migrates any legacy flat `mcp.gofastsh` entry into `mcp.servers.gofastsh` while preserving all other MCP servers and `$schema`, safely parsing JSONC comments/trailing commas on read (writing normalized JSON after creating an atomic `.gofastsh.bak` backup).
-   - **Native MCP `2026-07-28` + Legacy Dual Protocol:** Implements stateless `server/discover` (`resultType: "complete"`, `supportedVersions: ["2026-07-28"]`, `instructions`, `ttlMs`, `cacheScope: "public"`), concurrent non-blocking `tools/call` dispatch + `notifications/cancelled`, and classic `initialize` (`2024-11-05`..`2025-11-25`) — eliminating V2's extra probe process on startup and unlocking V2 shared connection pooling (`"pool": true` with fixed `"cwd": "~"` if desired).
-   - **Zero JS plugin required:** Because `gofastsh` integrates via pure stdio MCP + `fastsh-sh.exe`, there is no V1 `@opencode-ai/plugin` code to break when upgrading to V2.
-2. **Optional Agent Skill (`--with-skill`):** Writes a compact progressive-disclosure skill at `%USERPROFILE%\.config\opencode\skills\gofastsh\SKILL.md` (auto-discovered in both OpenCode V1 and V2). Automatically removed on `gofastsh uninstall --only opencode`.
-3. **Transparent Shell Acceleration (`fastsh-sh.exe`):** Set `$env:OPENCODE_GIT_BASH_PATH = "C:\path\to\gofastsh\fastsh-sh.exe"` or `"shell": "C:\\path\\to\\gofastsh\\fastsh-sh.exe"` in `opencode.json` to accelerate OpenCode V2's built-in `shell` tool in-process; interactive terminal/TTY sessions automatically delegate to real Git Bash.
-4. **Legacy Pre-1.19 Fallback:** Use `gofastsh install --only opencode-v1` if running an older OpenCode V1 release that does not recognize `mcp.servers`.
-
-> **Note:** OpenCode loads `opencode.json` and global skills at startup — restart OpenCode after running `install` or `uninstall`.
-
-## Architecture
+## Project Structure
 
 ```text
-cmd/gofastsh/         CLI & MCP wiring entry point
+cmd/gofastsh/         CLI & 3-tool MCP server entry point
 cmd/fastsh-sh/        Transparent POSIX/Bash drop-in shell shim binary
 third_party/mvdan-sh/ Vendored mvdan.cc/sh/v3 runtime (PIPESTATUS, BASH_SOURCE, fd>=3, numeric $!, Runner pooling)
 internal/types/       Frozen shared interfaces & data contracts
 internal/fence/       Canonical symlink/junction-aware --root path fence
-internal/winproc/     AV-clean Win32 Job Objects, AppContainer kernel sandbox, Idle-Drain pipe cutoff, CP936/GBK decoder, Warm Shell Pool
+internal/winproc/     AV-clean Win32 Job Objects, AppContainer kernel sandbox, Idle-Drain cutoff, CP936/GBK decoder, Warm Shell Pool
 internal/cache/       16-way sharded bounded cache + ReadDirectoryChangesW + write-barrier epochs
 internal/shell/       POSIX engine, fail-closed Tier-0 built-ins, pooled Runner & parallel RunBatch
-internal/shim/        Bash CLI argument parser, AST fail-closed Git Bash fallback, and stdio passthrough
+internal/shim/        Bash CLI argument parser, AST fail-closed Git Bash fallback & stdio passthrough
 internal/digest/      ANSI/progress filter, error-preserving trim + spill, HTML->Markdown & SmartDigest
 internal/web/         SSRF-guarded HTTP fetcher + 1-hour LRU/disk cache
-internal/metrics/     Honest local JSONL + O(1) ring-buffer telemetry store (sync/write-only/async modes)
+internal/metrics/     Local JSONL + O(1) ring-buffer telemetry store (sync/write-only/async modes)
 internal/mcp/         3-tool dual-protocol JSON-RPC 2.0 stdio MCP server
 internal/doctor/      Live benchmark & stability diagnostics
 internal/ui/          127.0.0.1 CSRF-protected observability dashboard
 internal/install/     Reversible backup-first MCP config installer
 ```
+
+---
 
 ## License
 
