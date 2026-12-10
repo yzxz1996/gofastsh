@@ -1,0 +1,23 @@
+# Compiled binaries & test executables
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Coverage & profiling artifacts
+coverage.txt
+*.prof
+*.pprof
+
+# Packaging archives
+*.zip
+*.tar.gz
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
