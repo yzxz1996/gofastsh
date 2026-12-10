@@ -14,8 +14,8 @@ import (
 
 const (
 	// VersionString matches GNU Bash's --version header format so host tools
-	// checking `bash --version` regexes accept fastsh-sh transparently.
-	VersionString = "GNU bash, version 5.2.0(1)-release (gofastsh-shim windows/amd64)"
+	// checking `bash --version` regexes accept gfsh transparently.
+	VersionString = "GNU bash, version 5.2.0(1)-release (gfsh windows/amd64)"
 
 	// maxScriptBytes caps script file and stdin reads at 16 MiB to guard memory.
 	maxScriptBytes = 16 * 1024 * 1024
@@ -79,7 +79,7 @@ func ParseBashArgs(args []string) (Invocation, error) {
 				continue
 			case arg == "--rcfile" || arg == "--init-file":
 				if i+1 >= len(args) {
-					return Invocation{}, fmt.Errorf("fastsh-sh: %s: option requires an argument: %w", arg, errInvalidOption)
+					return Invocation{}, fmt.Errorf("gfsh: %s: option requires an argument: %w", arg, errInvalidOption)
 				}
 				i += 2
 				continue
@@ -87,7 +87,7 @@ func ParseBashArgs(args []string) (Invocation, error) {
 				i++
 				continue
 			default:
-				return Invocation{}, fmt.Errorf("fastsh-sh: %s: %w", arg, errInvalidOption)
+				return Invocation{}, fmt.Errorf("gfsh: %s: %w", arg, errInvalidOption)
 			}
 		}
 
@@ -106,12 +106,12 @@ func ParseBashArgs(args []string) (Invocation, error) {
 			switch ch {
 			case 'c':
 				if !enable {
-					return Invocation{}, fmt.Errorf("fastsh-sh: +%c: %w", ch, errInvalidOption)
+					return Invocation{}, fmt.Errorf("gfsh: +%c: %w", ch, errInvalidOption)
 				}
 				wantCommand = true
 			case 's':
 				if !enable {
-					return Invocation{}, fmt.Errorf("fastsh-sh: +%c: %w", ch, errInvalidOption)
+					return Invocation{}, fmt.Errorf("gfsh: +%c: %w", ch, errInvalidOption)
 				}
 				inv.FromStdin = true
 				inv.explicitS = true
@@ -134,7 +134,7 @@ func ParseBashArgs(args []string) (Invocation, error) {
 				// always consumes the next argv element as the option name while
 				// remaining letters in the cluster are still processed as flags.
 				if i+1 >= len(args) {
-					return Invocation{}, fmt.Errorf("fastsh-sh: %co: option requires an argument: %w", prefix, errInvalidOption)
+					return Invocation{}, fmt.Errorf("gfsh: %co: option requires an argument: %w", prefix, errInvalidOption)
 				}
 				i++
 				optName := args[i]
@@ -144,13 +144,13 @@ func ParseBashArgs(args []string) (Invocation, error) {
 			case 'O':
 				// Bash shopt flag (-O extglob / +O extglob): consume option argument.
 				if i+1 >= len(args) {
-					return Invocation{}, fmt.Errorf("fastsh-sh: %cO: option requires an argument: %w", prefix, errInvalidOption)
+					return Invocation{}, fmt.Errorf("gfsh: %cO: option requires an argument: %w", prefix, errInvalidOption)
 				}
 				i++
 			case 'l', 'i', 'r', 'v', 'h', 'b', 'm', 'B', 'H', 'P', 'T', 'E', 'p', 't', 'k':
 				// Standard Bash/POSIX invocation flags accepted for transparent compatibility.
 			default:
-				return Invocation{}, fmt.Errorf("fastsh-sh: %c%c: %w", prefix, ch, errInvalidOption)
+				return Invocation{}, fmt.Errorf("gfsh: %c%c: %w", prefix, ch, errInvalidOption)
 			}
 		}
 		i++
@@ -160,7 +160,7 @@ func ParseBashArgs(args []string) (Invocation, error) {
 
 	if wantCommand {
 		if len(rest) == 0 {
-			return Invocation{}, fmt.Errorf("fastsh-sh: -c: option requires an argument: %w", errInvalidOption)
+			return Invocation{}, fmt.Errorf("gfsh: -c: option requires an argument: %w", errInvalidOption)
 		}
 		inv.Command = rest[0]
 		inv.FromStdin = false
@@ -314,7 +314,7 @@ func applyNamedOption(inv *Invocation, name string, enable bool) error {
 		"vi":
 		// Recognized standard Bash -o option; accepted cleanly.
 	default:
-		return fmt.Errorf("fastsh-sh: %s: invalid option name: %w", name, errInvalidOption)
+		return fmt.Errorf("gfsh: %s: invalid option name: %w", name, errInvalidOption)
 	}
 	return nil
 }
@@ -332,27 +332,27 @@ func readScriptFile(path string) (string, string, error) {
 		}
 	}
 	if err != nil {
-		return "", "", fmt.Errorf("fastsh-sh: %s: %w", path, err)
+		return "", "", fmt.Errorf("gfsh: %s: %w", path, err)
 	}
 	if info.IsDir() {
-		return "", "", fmt.Errorf("fastsh-sh: %s: %w", path, errScriptIsDir)
+		return "", "", fmt.Errorf("gfsh: %s: %w", path, errScriptIsDir)
 	}
 	if info.Size() > maxScriptBytes {
-		return "", "", fmt.Errorf("fastsh-sh: %s: %w", path, errScriptTooBig)
+		return "", "", fmt.Errorf("gfsh: %s: %w", path, errScriptTooBig)
 	}
 
 	f, err := os.Open(resolved)
 	if err != nil {
-		return "", "", fmt.Errorf("fastsh-sh: %s: %w", path, err)
+		return "", "", fmt.Errorf("gfsh: %s: %w", path, err)
 	}
 	defer f.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(f, maxScriptBytes+1))
 	if err != nil {
-		return "", "", fmt.Errorf("fastsh-sh: %s: %w", path, err)
+		return "", "", fmt.Errorf("gfsh: %s: %w", path, err)
 	}
 	if len(raw) > maxScriptBytes {
-		return "", "", fmt.Errorf("fastsh-sh: %s: %w", path, errScriptTooBig)
+		return "", "", fmt.Errorf("gfsh: %s: %w", path, errScriptTooBig)
 	}
 
 	return normalizeScriptText(raw), resolved, nil

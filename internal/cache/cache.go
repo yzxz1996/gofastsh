@@ -80,7 +80,7 @@ type WorkspaceCache struct {
 }
 
 // DisableWatchers disables background OS directory watchers (ideal for one-shot CLI shims
-// like fastsh-sh.exe so no ReadDirectoryChangesW handles or watcher goroutines are created).
+// like gfsh.exe so no ReadDirectoryChangesW handles or watcher goroutines are created).
 func (c *WorkspaceCache) DisableWatchers() {
 	c.disableWatchers.Store(true)
 }

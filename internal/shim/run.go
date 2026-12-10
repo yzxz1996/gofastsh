@@ -91,11 +91,11 @@ func Execute(
 	if inv.ScriptFile != "" && opts.Root != "" {
 		f, ferr := fence.New(opts.Root)
 		if ferr != nil {
-			_, _ = fmt.Fprintf(stderr, "fastsh-sh: %v\n", ferr)
+			_, _ = fmt.Fprintf(stderr, "gfsh: %v\n", ferr)
 			return 1
 		}
 		if _, rerr := f.ResolvePath("", inv.ScriptFile); rerr != nil {
-			_, _ = fmt.Fprintf(stderr, "fastsh-sh: %s: %v\n", inv.ScriptName, rerr)
+			_, _ = fmt.Fprintf(stderr, "gfsh: %s: %v\n", inv.ScriptName, rerr)
 			return 1
 		}
 	}
@@ -110,11 +110,11 @@ func Execute(
 		}
 		raw, rerr := io.ReadAll(io.LimitReader(stdin, maxScriptBytes+1))
 		if rerr != nil {
-			_, _ = fmt.Fprintf(stderr, "fastsh-sh: read stdin: %v\n", rerr)
+			_, _ = fmt.Fprintf(stderr, "gfsh: read stdin: %v\n", rerr)
 			return 1
 		}
 		if len(raw) > maxScriptBytes {
-			_, _ = fmt.Fprintf(stderr, "fastsh-sh: stdin: %v\n", errScriptTooBig)
+			_, _ = fmt.Fprintf(stderr, "gfsh: stdin: %v\n", errScriptTooBig)
 			return 1
 		}
 		rawScript = normalizeScriptText(raw)
@@ -125,7 +125,7 @@ func Execute(
 	}
 
 	if exec == nil {
-		_, _ = io.WriteString(stderr, "fastsh-sh: shell executor not configured\n")
+		_, _ = io.WriteString(stderr, "gfsh: shell executor not configured\n")
 		return 1
 	}
 
@@ -193,7 +193,7 @@ func canDelegateToGitBash() bool {
 }
 
 // shouldDelegateToGitBash performs a sub-0.1ms AST pre-flight check to detect GNU Bash
-// constructs that mvdan.cc/sh/v3 does not emulate identically on Windows, so fastsh-sh
+// constructs that mvdan.cc/sh/v3 does not emulate identically on Windows, so gfsh
 // fails closed to real Git Bash instead of producing wrong output or errors.
 func shouldDelegateToGitBash(script string) bool {
 	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
@@ -274,7 +274,7 @@ func wordText(w *syntax.Word) string {
 
 // executeInteractivePassthrough transparently delegates interactive TTY shell sessions
 // (e.g. OpenCode's embedded terminal when "shell" or OPENCODE_GIT_BASH_PATH points to
-// fastsh-sh.exe) directly to real Git Bash with stdio attached verbatim.
+// gfsh.exe) directly to real Git Bash with stdio attached verbatim.
 func executeInteractivePassthrough(
 	ctx context.Context,
 	args []string,
@@ -301,7 +301,7 @@ func executeInteractivePassthrough(
 	if errors.As(err, &exitErr) {
 		return exitErr.ExitCode()
 	}
-	_, _ = fmt.Fprintf(stderr, "fastsh-sh: interactive passthrough %s: %v\n", bashPath, err)
+	_, _ = fmt.Fprintf(stderr, "gfsh: interactive passthrough %s: %v\n", bashPath, err)
 	return 1
 }
 
@@ -315,12 +315,12 @@ func executePassthrough(
 ) int {
 	bashPath := winproc.DetectGitBash()
 	if bashPath == "" {
-		_, _ = io.WriteString(stderr, "fastsh-sh: GOFASTSH_SHIM_PASSTHROUGH=1 is set, but Git Bash was not found\n")
+		_, _ = io.WriteString(stderr, "gfsh: GOFASTSH_SHIM_PASSTHROUGH=1 is set, but Git Bash was not found\n")
 		return 127
 	}
 
 	if selfExe, err := os.Executable(); err == nil && sameExecutablePath(selfExe, bashPath) {
-		_, _ = io.WriteString(stderr, "fastsh-sh: GOFASTSH_SHIM_PASSTHROUGH=1 resolved to fastsh-sh itself\n")
+		_, _ = io.WriteString(stderr, "gfsh: GOFASTSH_SHIM_PASSTHROUGH=1 resolved to gfsh itself\n")
 		return 126
 	}
 
@@ -369,7 +369,7 @@ func executePassthrough(
 	if errors.As(err, &exitErr) {
 		return exitErr.ExitCode()
 	}
-	_, _ = fmt.Fprintf(stderr, "fastsh-sh: passthrough %s: %v\n", bashPath, err)
+	_, _ = fmt.Fprintf(stderr, "gfsh: passthrough %s: %v\n", bashPath, err)
 	return 1
 }
 
@@ -475,9 +475,9 @@ func sameExecutablePath(a, b string) bool {
 
 func helpText() string {
 	return VersionString + `
-Usage: fastsh-sh [options] [-c command_string [command_name [argument ...]]]
-       fastsh-sh [options] [script_file [argument ...]]
-       fastsh-sh [options] -s [argument ...]
+Usage: gfsh [options] [-c command_string [command_name [argument ...]]]
+       gfsh [options] [script_file [argument ...]]
+       gfsh [options] -s [argument ...]
 
 Transparent POSIX/Bash drop-in shell shim powered by gofastsh.
 

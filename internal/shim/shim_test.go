@@ -387,7 +387,7 @@ func TestExecute_EndToEnd(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit code = %d, want 0", code)
 		}
-		want := "GNU bash, version 5.2.0(1)-release (gofastsh-shim windows/amd64)\n"
+		want := "GNU bash, version 5.2.0(1)-release (gfsh windows/amd64)\n"
 		if out.String() != want {
 			t.Fatalf("stdout = %q, want %q", out.String(), want)
 		}

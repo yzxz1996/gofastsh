@@ -540,7 +540,7 @@ Usage:
 Supported --only clients: antigravity, claude-code, cursor, codex, opencode (native V2 mcp.servers), opencode-v1 (legacy flat mcp)
 
 Transparent Shell Shim (for Claude Code / OpenCode / Codex / custom bash paths):
-  Build fastsh-sh.exe and set CLAUDE_CODE_GIT_BASH_PATH=...\fastsh-sh.exe
-  or OPENCODE_GIT_BASH_PATH=...\fastsh-sh.exe (interactive TTY sessions auto-delegate to Git Bash)
+  Build gfsh.exe and set CLAUDE_CODE_GIT_BASH_PATH=...\gfsh.exe
+  or OPENCODE_GIT_BASH_PATH=...\gfsh.exe (interactive TTY sessions auto-delegate to Git Bash)
 `)
 }

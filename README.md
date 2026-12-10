@@ -22,12 +22,12 @@
 
 AI coding agents and developer workflows on Windows pay a brutal tax on every shell call: **20–25 ms** per Git Bash spawn, **170–250 ms** per PowerShell spawn, silent `CP936/GBK` mojibake, orphaned grandchild pipes that hang for 30+ seconds, and antivirus false positives from naive process-suspension wrappers.
 
-`gofastsh` solves all of them in two standalone static Windows binaries (`gofastsh.exe` and `fastsh-sh.exe`) with **real Bash fidelity** and **kernel-level isolation**:
+`gofastsh` solves all of them in two standalone static Windows binaries (`gofastsh.exe` and `gfsh.exe`) with **real Bash fidelity** and **kernel-level isolation**:
 
 - **Real POSIX/Bash Semantics, Zero Silent Exit-0 Wrong Outputs:** Powered by a vendored & extended [`mvdan.cc/sh/v3`](https://github.com/mvdan/sh) (`LangBash`) runtime with native `PIPESTATUS`, `BASH_SOURCE` call stacks, `fd >= 3` redirections (`exec 3>`, `read -u 3`, `3>&1 1>&2 2>&3`, `{fd}>file`, `<>`), numeric OS `$!` PIDs, virtual POSIX paths (`$PWD`, `$HOME`, `~`, `/tmp`, `[[ ... ]]`), and **fail-closed** Tier-0 built-ins (`rg`, `fd`, `outline`, `slice`, `cat`, `head`, `tail`, `wc`, `diff`, `fetch`).
 - **AV-Clean Win32 Job Objects & Orphan Pipe Cutoff:** Spawns external commands atomically into `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` via `PROC_THREAD_ATTRIBUTE_JOB_LIST` (no `CREATE_SUSPENDED` + `ResumeThread` Process Hollowing pattern), and cleanly detaches orphaned grandchild pipes after `150 ms` of idle silence.
 - **Native Win32 AppContainer Kernel Sandbox (`--sandbox`):** Real Windows 10/11 Low Mandatory Level kernel sandboxing (`S-1-16-4096`) with **zero Docker and zero VMs** — filesystem locked to `--root` and offline by default (`--sandbox-net` opts into outbound internet).
-- **Drop-In Transparent `bash` Shim (`fastsh-sh.exe`):** Point `CLAUDE_CODE_GIT_BASH_PATH` or any tool's bash path directly at `fastsh-sh.exe`. Standard scripts execute in-process faster than `cmd.exe` cold start; exotic GNU Bash constructs (`<(...)`, `extglob`, `mapfile`, interactive TTYs) fail closed transparently to real Git Bash.
+- **Drop-In Transparent `bash` Shim (`gfsh.exe`):** Point `CLAUDE_CODE_GIT_BASH_PATH` or any tool's bash path directly at `gfsh.exe`. Standard scripts execute in-process faster than `cmd.exe` cold start; exotic GNU Bash constructs (`<(...)`, `extglob`, `mapfile`, interactive TTYs) fail closed transparently to real Git Bash.
 
 ---
 
@@ -53,22 +53,22 @@ Head-to-head measurements run on the same repository and identical workloads aga
 
 ### 2. Cold-Start CLI Latency (30 Runs After 5 Warmups)
 
-| Command | `fastsh-sh` (Go Shim) p50 | `gofastsh run` (Go) p50 | `fastsh v1.4.2` (Rust) p50 | Native Baselines |
+| Command | `gfsh` (Go Shim) p50 | `gofastsh run` (Go) p50 | `fastsh v1.4.2` (Rust) p50 | Native Baselines |
 |---|---:|---:|---:|---|
 | `echo hi` | **`7.62 ms`** *(p95 `7.87 ms`)* | `14.14 ms` | `10.31 ms` | `cmd.exe`: `7.94 ms` · Git Bash: `21.86 ms` · PowerShell: `176.3 ms` |
-| `cat go.mod` | **`7.88 ms`** *(p95 `8.45 ms`)* | `14.38 ms` | `10.73 ms` | `fastsh-sh` **`1.36×` faster** than Rust `fastsh` |
-| `cat go.mod \| wc -l` | **`8.20 ms`** *(p95 `8.76 ms`)* | `14.96 ms` | `11.11 ms` | `fastsh-sh` **`1.35×` faster** than Rust `fastsh` |
-| `rg "func New" internal` | **`9.64 ms`** *(p95 `10.46 ms`)* | `16.68 ms` | `19.62 ms` | `fastsh-sh` **`2.04×` faster** (`gofastsh run` `1.18×` faster) |
-| `fd -e go internal` | **`8.28 ms`** *(p95 `8.90 ms`)* | `14.73 ms` | `17.04 ms` | `fastsh-sh` **`2.06×` faster** (`gofastsh run` `1.16×` faster) |
-| `outline engine.go` | **`9.07 ms`** *(p95 `9.77 ms`)* | `15.67 ms` | `10.58 ms` | `fastsh-sh` **`1.17×` faster** than Rust `fastsh` |
+| `cat go.mod` | **`7.88 ms`** *(p95 `8.45 ms`)* | `14.38 ms` | `10.73 ms` | `gfsh` **`1.36×` faster** than Rust `fastsh` |
+| `cat go.mod \| wc -l` | **`8.20 ms`** *(p95 `8.76 ms`)* | `14.96 ms` | `11.11 ms` | `gfsh` **`1.35×` faster** than Rust `fastsh` |
+| `rg "func New" internal` | **`9.64 ms`** *(p95 `10.46 ms`)* | `16.68 ms` | `19.62 ms` | `gfsh` **`2.04×` faster** (`gofastsh run` `1.18×` faster) |
+| `fd -e go internal` | **`8.28 ms`** *(p95 `8.90 ms`)* | `14.73 ms` | `17.04 ms` | `gfsh` **`2.06×` faster** (`gofastsh run` `1.16×` faster) |
+| `outline engine.go` | **`9.07 ms`** *(p95 `9.77 ms`)* | `15.67 ms` | `10.58 ms` | `gfsh` **`1.17×` faster** than Rust `fastsh` |
 
-> Note: `fastsh-sh.exe` skips disk telemetry writes for minimal one-shot latency, whereas `gofastsh run` synchronously appends local JSONL telemetry on each CLI invocation.
+> Note: `gfsh.exe` skips disk telemetry writes for minimal one-shot latency, whereas `gofastsh run` synchronously appends local JSONL telemetry on each CLI invocation.
 
 ### 3. Footprint, Protocol Overhead & Build Speed
 
 | Metric | `gofastsh` (Go) | `fastsh v1.4.2` (Rust) | Delta |
 |---|---:|---:|---|
-| Stripped Release Binary Size | **`10.39 MB`** (`fastsh-sh`: **`9.69 MB`**) | `15.32 MB` | **`32%` smaller binary** |
+| Stripped Release Binary Size | **`10.39 MB`** (`gfsh`: **`9.69 MB`**) | `15.32 MB` | **`32%` smaller binary** |
 | MCP `tools/list` Schema Payload | **`1,682 bytes`** (3 tools) | `4,843 bytes` (3 tools) | **`65%` fewer schema tokens** |
 | Live MCP Process Memory (RSS) | `25.66 MB` *(peak `26.00 MB`)* | **`19.64 MB`** *(peak `20.70 MB`)* | Rust uses `~6 MB` less RAM |
 | Clean Release Build Time | **`6.1 s`** (`go build -a`) | `131.5 s` (`cargo build --release`) | **`21.5×` faster clean build** |
@@ -88,7 +88,7 @@ Head-to-head measurements run on the same repository and identical workloads aga
 
 ```mermaid
 flowchart LR
-    Caller["AI Agent / CLI / Editor"] --> Entry["gofastsh.exe (CLI & MCP) / fastsh-sh.exe (Shim)"]
+    Caller["AI Agent / CLI / Editor"] --> Entry["gofastsh.exe (CLI & MCP) / gfsh.exe (Shim)"]
     Entry --> Gate{"AST Pre-Check & Policy"}
     Gate -- "Exotic GNU Bash & no --root/--sandbox" --> GitBash["Real Git Bash Passthrough"]
     Gate -- "Standard POSIX/Bash" --> Tier0["Tier-0: Pooled mvdan/sh + Fail-Closed Built-ins + WorkspaceCache"]
@@ -115,7 +115,7 @@ flowchart LR
 ```powershell
 $env:CGO_ENABLED = "0"
 go build -trimpath -ldflags="-s -w" -o gofastsh.exe ./cmd/gofastsh
-go build -trimpath -ldflags="-s -w" -o fastsh-sh.exe ./cmd/fastsh-sh
+go build -trimpath -ldflags="-s -w" -o gfsh.exe ./cmd/gfsh
 ```
 
 ### 2. Verify Stability & Benchmarks on Your Machine
@@ -147,14 +147,14 @@ Runs 5 live hardware checks: 50× micro-command benchmark vs cold PowerShell, PO
 .\gofastsh.exe run "fetch --section Quickstart https://raw.githubusercontent.com/yzxz1996/gofastsh/main/README.md"
 ```
 
-### 4. Drop-In Transparent Bash Shim (`fastsh-sh.exe`)
+### 4. Drop-In Transparent Bash Shim (`gfsh.exe`)
 
 ```powershell
-# Point Claude Code or any Bash-based runner at fastsh-sh.exe
-$env:CLAUDE_CODE_GIT_BASH_PATH = "C:\path\to\gofastsh\fastsh-sh.exe"
+# Point Claude Code or any Bash-based runner at gfsh.exe
+$env:CLAUDE_CODE_GIT_BASH_PATH = "C:\path\to\gofastsh\gfsh.exe"
 
 # Works identically to bash for -c, -lc, -euo pipefail, scripts, stdin, fd>=3, PIPESTATUS, BASH_SOURCE
-.\fastsh-sh.exe -lc 'true | false | true; echo "${PIPESTATUS[*]}"'
+.\gfsh.exe -lc 'true | false | true; echo "${PIPESTATUS[*]}"'
 
 # Instant escape hatch to bypass directly to real Git Bash
 $env:GOFASTSH_SHIM_PASSTHROUGH = "1"
@@ -177,7 +177,7 @@ $env:GOFASTSH_SHIM_PASSTHROUGH = "1"
 
 ```text
 cmd/gofastsh/         CLI & 3-tool MCP server entry point
-cmd/fastsh-sh/        Transparent POSIX/Bash drop-in shell shim binary
+cmd/gfsh/        Transparent POSIX/Bash drop-in shell shim binary
 third_party/mvdan-sh/ Vendored mvdan.cc/sh/v3 runtime (PIPESTATUS, BASH_SOURCE, fd>=3, numeric $!, Runner pooling)
 internal/types/       Frozen shared interfaces & data contracts
 internal/fence/       Canonical symlink/junction-aware --root path fence

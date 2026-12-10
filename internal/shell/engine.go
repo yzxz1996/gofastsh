@@ -130,7 +130,7 @@ func NewEngine(
 	return e
 }
 
-// SetOneShot configures the engine for single-shot CLI invocations (such as fastsh-sh.exe).
+// SetOneShot configures the engine for single-shot CLI invocations (such as gfsh.exe).
 // Enabling one-shot mode disables Runner pooling and irreversibly disables background
 // ReadDirectoryChangesW directory watchers on this Engine's cache to avoid kernel handle
 // creation and teardown overhead on short-lived processes.
