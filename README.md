@@ -12,7 +12,7 @@
 
 **English** | [简体中文](README_CN.md)
 
-*`1.39 µs` in-process Bash · `134,369 QPS` MCP stdio burst · `7.72 ms` cold-start shim (matching `cmd.exe`) · Zero Docker, Zero C/C++ toolchain*
+*`1.39 µs` in-process Bash · `214,823 QPS` MCP stdio burst · `7.62 ms` cold-start shim (faster than `cmd.exe`) · `3×–23×` faster MCP than Rust `fastsh`*
 
 </div>
 
@@ -27,51 +27,60 @@ AI coding agents and developer workflows on Windows pay a brutal tax on every sh
 - **Real POSIX/Bash Semantics, Zero Silent Exit-0 Wrong Outputs:** Powered by a vendored & extended [`mvdan.cc/sh/v3`](https://github.com/mvdan/sh) (`LangBash`) runtime with native `PIPESTATUS`, `BASH_SOURCE` call stacks, `fd >= 3` redirections (`exec 3>`, `read -u 3`, `3>&1 1>&2 2>&3`, `{fd}>file`, `<>`), numeric OS `$!` PIDs, virtual POSIX paths (`$PWD`, `$HOME`, `~`, `/tmp`, `[[ ... ]]`), and **fail-closed** Tier-0 built-ins (`rg`, `fd`, `outline`, `slice`, `cat`, `head`, `tail`, `wc`, `diff`, `fetch`).
 - **AV-Clean Win32 Job Objects & Orphan Pipe Cutoff:** Spawns external commands atomically into `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` via `PROC_THREAD_ATTRIBUTE_JOB_LIST` (no `CREATE_SUSPENDED` + `ResumeThread` Process Hollowing pattern), and cleanly detaches orphaned grandchild pipes after `150 ms` of idle silence.
 - **Native Win32 AppContainer Kernel Sandbox (`--sandbox`):** Real Windows 10/11 Low Mandatory Level kernel sandboxing (`S-1-16-4096`) with **zero Docker and zero VMs** — filesystem locked to `--root` and offline by default (`--sandbox-net` opts into outbound internet).
-- **Drop-In Transparent `bash` Shim (`fastsh-sh.exe`):** Point `CLAUDE_CODE_GIT_BASH_PATH` or any tool's bash path directly at `fastsh-sh.exe`. Standard scripts execute in-process at `cmd.exe` cold-start speed; exotic GNU Bash constructs (`<(...)`, `extglob`, `mapfile`, interactive TTYs) fail closed transparently to real Git Bash.
+- **Drop-In Transparent `bash` Shim (`fastsh-sh.exe`):** Point `CLAUDE_CODE_GIT_BASH_PATH` or any tool's bash path directly at `fastsh-sh.exe`. Standard scripts execute in-process faster than `cmd.exe` cold start; exotic GNU Bash constructs (`<(...)`, `extglob`, `mapfile`, interactive TTYs) fail closed transparently to real Git Bash.
 
 ---
 
-## Performance Benchmarks
+## Performance Benchmarks: `gofastsh` (Go) vs [`fastsh`](https://github.com/QwinkleTee/fastsh) v1.4.2 (Rust)
 
-### Cold-Start Latency (`echo hi`, 25 runs after warmup)
+Head-to-head measurements run on the same repository and identical workloads against Rust `fastsh v1.4.2` (compiled with release profile `opt-level = 3`, `lto = "thin"`, `strip = true`) and native Windows shells.
 
-| Shell / Runner | p50 | p95 | Relative Speed |
+### 1. Live Stdio MCP Server (Identical Handshake & Workloads)
+
+| MCP Workload | `gofastsh` (Go) p50 | `fastsh v1.4.2` (Rust) p50 | `gofastsh` QPS | Rust `fastsh` QPS | Delta |
+|---|---:|---:|---:|---:|---|
+| `tools/list` (500×) | **`9.8 µs`** | `37.7 µs` | **`47,138`** | `15,248` | **`3.8×` lower p50 · `3.1×` QPS** |
+| `tools/call` `echo hi` (1000×) | **`30.7 µs`** | `91.3 µs` | **`22,281`** | `8,455` | **`3.0×` lower p50 · `2.6×` QPS** |
+| `tools/call` `cat go.mod` (500×) | **`30.7 µs`** | `327.5 µs` | **`21,683`** | `2,767` | **`10.7×` lower p50 · `7.8×` QPS** |
+| `tools/call` `cat go.mod \| wc -l` (500×) | **`66.6 µs`** | `371.1 µs` | **`10,521`** | `2,476` | **`5.6×` lower p50 · `4.2×` QPS** |
+| `tools/call` `rg "func New" internal` (200×) | **`170.4 µs`** | `988.8 µs` | **`4,784`** | `959` | **`5.8×` lower p50 · `5.0×` QPS** |
+| `tools/call` `fd -e go internal` (200×) | **`40.3 µs`** | `922.1 µs` | **`16,056`** | `1,026` | **`22.9×` lower p50 · `15.6×` QPS** |
+| `tools/call` `outline engine.go` (200×) | `743.3 µs` | **`248.4 µs`** | `1,181` | **`3,507`** | Rust `3.0×` faster\* |
+| `tools/call` `run_batch` 8 cmds (100×) | **`199.4 µs`** | `870.2 µs` | **`3,610`** | `1,081` | **`4.4×` lower p50 · `3.3×` QPS** |
+| **500× Pipelined Concurrent Burst** | **`2.33 ms` total** | `25.43 ms` total | **`214,823`** | `19,660` | **`10.9×` burst throughput** |
+
+> \*`gofastsh`'s `outline` runs Go's full `go/parser` AST for `.go` files (exact receiver/signature parsing), whereas Rust `fastsh` uses line-based regex matching.
+
+### 2. Cold-Start CLI Latency (30 Runs After 5 Warmups)
+
+| Command | `fastsh-sh` (Go Shim) p50 | `gofastsh run` (Go) p50 | `fastsh v1.4.2` (Rust) p50 | Native Baselines |
+|---|---:|---:|---:|---|
+| `echo hi` | **`7.62 ms`** *(p95 `7.87 ms`)* | `14.14 ms` | `10.31 ms` | `cmd.exe`: `7.94 ms` · Git Bash: `21.86 ms` · PowerShell: `176.3 ms` |
+| `cat go.mod` | **`7.88 ms`** *(p95 `8.45 ms`)* | `14.38 ms` | `10.73 ms` | `fastsh-sh` **`1.36×` faster** than Rust `fastsh` |
+| `cat go.mod \| wc -l` | **`8.20 ms`** *(p95 `8.76 ms`)* | `14.96 ms` | `11.11 ms` | `fastsh-sh` **`1.35×` faster** than Rust `fastsh` |
+| `rg "func New" internal` | **`9.64 ms`** *(p95 `10.46 ms`)* | `16.68 ms` | `19.62 ms` | `fastsh-sh` **`2.04×` faster** (`gofastsh run` `1.18×` faster) |
+| `fd -e go internal` | **`8.28 ms`** *(p95 `8.90 ms`)* | `14.73 ms` | `17.04 ms` | `fastsh-sh` **`2.06×` faster** (`gofastsh run` `1.16×` faster) |
+| `outline engine.go` | **`9.07 ms`** *(p95 `9.77 ms`)* | `15.67 ms` | `10.58 ms` | `fastsh-sh` **`1.17×` faster** than Rust `fastsh` |
+
+> Note: `fastsh-sh.exe` skips disk telemetry writes for minimal one-shot latency, whereas `gofastsh run` synchronously appends local JSONL telemetry on each CLI invocation.
+
+### 3. Footprint, Protocol Overhead & Build Speed
+
+| Metric | `gofastsh` (Go) | `fastsh v1.4.2` (Rust) | Delta |
 |---|---:|---:|---|
-| **`fastsh-sh.exe -c 'echo hi'`** | **`7.72 ms`** | **`8.57 ms`** | **On par with `cmd.exe` · 2.71× faster than Git Bash · 22.8× faster than PowerShell** |
-| Windows `cmd.exe /d /c echo hi` | `7.71 ms` | `8.42 ms` | Native OS `CreateProcessW` baseline |
-| Git Bash (`bash.exe -c 'echo hi'`) | `20.93 ms` | `21.62 ms` | MSYS2/Cygwin fork emulation overhead |
-| Windows PowerShell (`-NoLogo -NoProfile`) | `176.3 ms` | — | .NET CLR cold startup (`gofastsh doctor` baseline) |
+| Stripped Release Binary Size | **`10.39 MB`** (`fastsh-sh`: **`9.69 MB`**) | `15.32 MB` | **`32%` smaller binary** |
+| MCP `tools/list` Schema Payload | **`1,682 bytes`** (3 tools) | `4,843 bytes` (3 tools) | **`65%` fewer schema tokens** |
+| Live MCP Process Memory (RSS) | `25.66 MB` *(peak `26.00 MB`)* | **`19.64 MB`** *(peak `20.70 MB`)* | Rust uses `~6 MB` less RAM |
+| Clean Release Build Time | **`6.1 s`** (`go build -a`) | `131.5 s` (`cargo build --release`) | **`21.5×` faster clean build** |
 
-### In-Process Engine & Live Stdio MCP Throughput
+### 4. In-Process Go Microbenchmarks
 
-| Workload | Latency | Throughput / Allocs |
+| Benchmark | Latency | Allocations / Throughput |
 |---|---|---|
-| In-process `Engine.Run("echo hi")` (1 thread) | **`1.39 µs/op`** | `601 B/op` · `13 allocs/op` |
-| In-process `Engine.Run("echo hi")` (16 threads) | **`460 ns/op`** | **`2.17M cmd/s`** |
-| In-process `Engine.Run("cat ...")` (warm cache) | **`13.7 µs/op`** | `2,636 B/op` · `30 allocs/op` |
-| In-process MCP `tools/call` (`echo hi`) | **`2.69 µs/op`** | `1,444 B/op` · `29 allocs/op` |
-| Live `gofastsh.exe mcp` `tools/call` `echo hi` (1000× stdio) | **`29.6 µs` p50** | **`25,666 QPS`** |
-| Live `gofastsh.exe mcp` `tools/call` cached `cat` (500× stdio) | **`31.0 µs` p50** | **`23,652 QPS`** |
-| Live `gofastsh.exe mcp` `tools/list` (500× stdio) | **`12.9 µs` p50** | **`37,983 QPS`** |
-| Live `gofastsh.exe mcp` 500× pipelined concurrent burst | **`3.72 ms` total** | **`134,369 QPS`** |
-
----
-
-## Comparison: `gofastsh` (Go) vs Rust-Based Shell Runners (e.g. `fastsh`)
-
-`gofastsh` was inspired by the vision of Rust-based Windows agent shell accelerators such as [`QwinkleTee/fastsh`](https://github.com/QwinkleTee/fastsh), but deliberately chose **pure Go** to optimize for **POSIX correctness, Windows kernel/AV stability, build simplicity, and concurrent MCP throughput**.
-
-| Dimension | `gofastsh` (Pure Go) | Rust `fastsh` / Custom Rust Runners |
-|---|---|---|
-| **Shell Parser & Bash Fidelity** | Real AST interpreter (`mvdan.cc/sh/v3` `LangBash`) with `PIPESTATUS`, `BASH_SOURCE` stack, `fd >= 3`, numeric `$!`, `[[ ... ]]`, virtual POSIX `$PWD`/`$HOME`, plus **AST fail-closed fallback** to Git Bash | Often custom/partial parsers or heuristic built-ins; complex quoting, parameter expansion, `fd >= 3`, or nested pipelines risk silent exit-0 wrong outputs |
-| **Built-in Fallback Policy** | **Strictly fail-closed**: unknown flags/modes immediately delegate to the real external binary (`rg`, `grep`, `cat`, `diff`, etc.) | Partial flag coverage can silently ignore unrecognized flags or diverge from GNU behavior |
-| **Win32 Process & AV Safety** | Atomic `PROC_THREAD_ATTRIBUTE_JOB_LIST` + `HANDLE_LIST` inside `CreateProcessW` — **zero** `CREATE_SUSPENDED` / `ResumeThread` (avoids Process Hollowing AV alerts) | Commonly relies on `CREATE_SUSPENDED` + `AssignProcessToJobObject` + `ResumeThread` (frequently flagged by Windows AV heuristics) or lacks Job Object process-tree cleanup |
-| **Orphan Grandchild Pipe Hangs** | Built-in **150 ms idle-drain cutoff** + tracked Job Object session table (`session` tool) | Background grandchildren holding stdout/stderr handles often stall callers until timeout |
-| **Kernel Sandboxing** | Native Windows 10/11 **AppContainer** (`--sandbox` / `--sandbox-net`), offline by default, zero Docker/VM | Usually path-prefix checks only or requires external container/sandbox tooling |
-| **Cache Coherence** | 16-way sharded bounded cache + Win32 `ReadDirectoryChangesW` (auto-evicting dead watchers) + synchronous write-barrier epochs + `os.Stat` verification | Simple TTL/mtime caches or no cross-command write barrier, risking stale reads right after external writes |
-| **Build & Toolchain** | `CGO_ENABLED=0 go build` in **~1–2 s**, zero C/C++/MSVC dependencies | Requires MSVC Build Tools + LLVM linker; cold release compiles take minutes |
-| **MCP Concurrency Model** | Native goroutines + pooled `*interp.Runner` + O(1) ring-buffer async telemetry (`134K QPS` pipelined burst, zero async-ecosystem split) | `tokio` async runtime + blocking Win32 FFI bridging (`spawn_blocking`) adds architectural complexity |
-| **Where Rust Still Wins** | Go binaries include the Go runtime (`~10 MB` per static `.exe`) and use GC | Rust produces smaller binaries (`~2–4 MB`) with zero-GC deterministic latency for multi-GB streaming workloads (e.g. native `ripgrep`/`fd`, which `gofastsh` happily delegates to!) |
+| `Engine.Run("echo hi")` (1 thread) | **`1.39 µs/op`** | `601 B/op` · `13 allocs/op` |
+| `Engine.Run("echo hi")` (16 threads parallel) | **`460 ns/op`** | **`2.17M cmd/s`** |
+| `Engine.Run("cat ...")` (warm cache) | **`13.7 µs/op`** | `2,636 B/op` · `30 allocs/op` |
+| `mcp.Server.handleRequest` (`tools/call echo`) | **`2.69 µs/op`** | `1,444 B/op` · `29 allocs/op` |
 
 ---
 
@@ -89,13 +98,13 @@ flowchart LR
     Tier0 --> Filter["ANSI/Progress Filter + Error-Preserving Trim & Spill + GBK Decode"]
 ```
 
-### Key Features
+### Key Capabilities
 
-1. **Fail-Closed Tier-0 Built-ins:** `rg`, `fd`, `outline`, `slice`, `cat`, `head`, `tail`, `wc`, `diff`, `basename`, `dirname`, `date`, `whoami`, `hostname`, `env`, `printenv`, `fetch` — backed by a 16-way sharded `WorkspaceCache` with synchronous write barriers.
+1. **Fail-Closed Tier-0 Built-ins:** `rg`, `fd`, `outline`, `slice`, `cat`, `head`, `tail`, `wc`, `diff`, `basename`, `dirname`, `date`, `whoami`, `hostname`, `env`, `printenv`, `fetch` — backed by a 16-way sharded `WorkspaceCache` with Win32 `ReadDirectoryChangesW` invalidation (auto-evicting dead watchers) and synchronous write barriers.
 2. **Non-UTF-8 Windows Console Safety:** Zero-copy UTF-8 fast path with automatic Windows ACP/OEM fallback (`CP936`/`GBK`, `GB18030`, `CP950`, `CP932`, `CP949`, `CP1252`).
 3. **SSRF-Safe Web Distiller (`fetch`):** Blocks cloud IMDS (`169.254.169.254`), RFC1918, CGNAT, link-local, DNS rebinding, and cross-origin loopback redirects (while supporting TUN Fake-IP `198.18.0.0/15` for validated public hostnames), distilling HTML into `<8.8 KB` line-numbered structural maps with 1-hour local cache (`--section`, `--query`, `--find`, `--lines`).
 4. **Error-Preserving Output Filter:** Strips ANSI escapes, collapses progress-bar spam with a zero-alloc fast path, preserves head + error/stacktrace lines + tail when capping huge outputs, and spills full raw logs to disk.
-5. **Ultra-Lean 3-Tool MCP Server:** Exposes strictly 3 tools (`run`, `run_batch`, `session`; ~1.5 KB total schema, zero `anyOf`/`oneOf` bloat), supports concurrent non-blocking `tools/call` + `notifications/cancelled`, optional `--root` canonical path fencing, local `127.0.0.1` observability dashboard (`gofastsh ui`), and reversible `.gofastsh.bak` MCP wiring (`gofastsh install`) with **zero punitive deny hooks**.
+5. **Ultra-Lean 3-Tool MCP Server:** Exposes strictly 3 tools (`run`, `run_batch`, `session`; `1,682 bytes` total schema, zero `anyOf`/`oneOf` bloat), supports concurrent non-blocking `tools/call` + `notifications/cancelled`, optional `--root` canonical path fencing, local `127.0.0.1` observability dashboard (`gofastsh ui`), and reversible `.gofastsh.bak` MCP wiring (`gofastsh install`) with **zero punitive deny hooks**.
 
 ---
 

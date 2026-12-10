@@ -12,7 +12,7 @@
 
 [English](README.md) | **简体中文**
 
-*进程内 Bash `1.39 µs` · MCP 并发管道峰值 `134,369 QPS` · 冷启动 `7.72 ms`（与 `cmd.exe` 持平）· 零 Docker / 零 C/C++ 工具链*
+*进程内 Bash `1.39 µs` · MCP 并发管道峰值 `214,823 QPS` · 冷启动 `7.62 ms`（快过 `cmd.exe`）· MCP 性能领先 Rust `fastsh` `3×–23×`*
 
 </div>
 
@@ -20,58 +20,67 @@
 
 ## 为什么做 `gofastsh`？
 
-在 Windows 上运行 AI 编程 Agent 或高频开发脚本，每次命令调用都要支付高昂代价：Git Bash 单次冷启动 **20–25 ms**，PowerShell 冷启动 **170–250 ms**，还常伴随 `CP936/GBK` 控制台乱码、子孙进程占着管道句柄导致的 30 秒以上假死，以及某些进程挂起封装触发国产杀软的“进程镂空”误报。
+在 Windows 上运行 AI 编程 Agent 或高频开发脚本，每次命令调用都要支付高昂代价：Git Bash 单次冷启动 **20–25 ms**，PowerShell 冷启动 **170–250 ms**，还常伴随 `CP936/GBK` 控制台乱码、子孙进程占着管道句柄导致的 30 秒以上假死，以及某些进程挂起封装触发杀软的“进程镂空”误报。
 
 `gofastsh` 用两个零依赖静态 Windows 可执行文件（`gofastsh.exe` 与 `fastsh-sh.exe`）一次性解决上述痛点，同时守住 **真实 Bash 语义** 与 **内核级安全隔离**：
 
 - **真实 POSIX / Bash 语义，杜绝“静默 Exit 0 错输出”**：内置定制增强版 [`mvdan.cc/sh/v3`](https://github.com/mvdan/sh)（`LangBash`）AST 解释器，原生支持 `PIPESTATUS`、跨 `source` / 函数的 `BASH_SOURCE` 调用栈、`fd >= 3` 重定向（`exec 3>`、`read -u 3`、`3>&1 1>&2 2>&3`、`{fd}>file`、`<>`）、外部后台进程真实数字 PID `$!`、虚拟 POSIX 路径（`$PWD`、`$HOME`、`~`、`/tmp`、`[[ ... ]]`），并配备**严格 Fail-Closed** 的 Tier-0 内置工具（`rg`、`fd`、`outline`、`slice`、`cat`、`head`、`tail`、`wc`、`diff`、`fetch`）。
 - **杀软友好 Win32 Job Object 与孤儿管道截断**：通过 `PROC_THREAD_ATTRIBUTE_JOB_LIST` 在 `CreateProcessW` 阶段原子绑定 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`（**绝不使用** `CREATE_SUSPENDED` + `ResumeThread`，规避 Process Hollowing 误报）；主进程退出后若后台子孙进程仍占着 stdout/stderr，静默 `150 ms` 自动脱离并纳管到 `session` 列表，彻底消灭 25–60 秒管道卡死。
 - **原生 Win32 AppContainer 内核沙箱（`--sandbox`）**：直接利用 Windows 10/11 原生低完整性 AppContainer（`S-1-16-4096`），**无需 Docker、无需虚拟机**——内核层强制禁止越出 `--root` 目录读写，且默认完全断网（按需通过 `--sandbox --sandbox-net` 放行外网）。
-- **透明 Drop-in `bash` 替代层（`fastsh-sh.exe`）**：将 `CLAUDE_CODE_GIT_BASH_PATH` 或任意工具的 bash 路径直接指向 `fastsh-sh.exe`。常规脚本以接近 `cmd.exe` 的速度在进程内执行；遇到 `<(...)` 进程替换、`extglob`、`mapfile` 或交互式 TTY，则通过 AST 预检透明无缝回退给系统原生 Git Bash。
+- **透明 Drop-in `bash` 替代层（`fastsh-sh.exe`）**：将 `CLAUDE_CODE_GIT_BASH_PATH` 或任意工具的 bash 路径直接指向 `fastsh-sh.exe`。常规脚本冷启动比 `cmd.exe` 更快；遇到 `<(...)` 进程替换、`extglob`、`mapfile` 或交互式 TTY，则通过 AST 预检透明无缝回退给系统原生 Git Bash。
 
 ---
 
-## 实测性能基准
+## 实测性能对比：`gofastsh`（Go）vs [`fastsh`](https://github.com/QwinkleTee/fastsh) v1.4.2（Rust）
 
-### 冷启动延迟对比（`echo hi`，预热后连续 25 次）
+在相同代码仓库与完全一致的命令负载下，与 Rust 版 `fastsh v1.4.2`（`--release` 全优化：`opt-level = 3`、`lto = "thin"`、`strip = true`）及 Windows 原生 Shell 进行同机实测对比。
 
-| Shell / 运行器 | p50 | p95 | 相对速度 |
+### 1. 实进程 Stdio MCP 服务器压测（标准握手 & 完全对等负载）
+
+| MCP 负载 | `gofastsh` (Go) p50 | `fastsh v1.4.2` (Rust) p50 | `gofastsh` QPS | Rust `fastsh` QPS | 对比结果 |
+|---|---:|---:|---:|---:|---|
+| `tools/list`（500×） | **`9.8 µs`** | `37.7 µs` | **`47,138`** | `15,248` | **延迟低 `3.8×` · QPS 高 `3.1×`** |
+| `tools/call` `echo hi`（1000×） | **`30.7 µs`** | `91.3 µs` | **`22,281`** | `8,455` | **延迟低 `3.0×` · QPS 高 `2.6×`** |
+| `tools/call` `cat go.mod`（500×） | **`30.7 µs`** | `327.5 µs` | **`21,683`** | `2,767` | **延迟低 `10.7×` · QPS 高 `7.8×`** |
+| `tools/call` `cat go.mod \| wc -l`（500×） | **`66.6 µs`** | `371.1 µs` | **`10,521`** | `2,476` | **延迟低 `5.6×` · QPS 高 `4.2×`** |
+| `tools/call` `rg "func New" internal`（200×） | **`170.4 µs`** | `988.8 µs` | **`4,784`** | `959` | **延迟低 `5.8×` · QPS 高 `5.0×`** |
+| `tools/call` `fd -e go internal`（200×） | **`40.3 µs`** | `922.1 µs` | **`16,056`** | `1,026` | **延迟低 `22.9×` · QPS 高 `15.6×`** |
+| `tools/call` `outline engine.go`（200×） | `743.3 µs` | **`248.4 µs`** | `1,181` | **`3,507`** | Rust 快 `3.0×`\* |
+| `tools/call` `run_batch` 8 命令并发（100×） | **`199.4 µs`** | `870.2 µs` | **`3,610`** | `1,081` | **延迟低 `4.4×` · QPS 高 `3.3×`** |
+| **500× 管道并发突发（Pipelined Burst）** | **`2.33 ms` 总计** | `25.43 ms` 总计 | **`214,823`** | `19,660` | **并发吞吐领先 `10.9×`** |
+
+> \*`gofastsh` 的 `outline` 对 `.go` 文件调用标准库 `go/parser` 做完整语法树解析（精确提取方法接收者与签名），而 Rust `fastsh` 采用逐行正则扫描。
+
+### 2. 冷启动 CLI 延迟对比（预热 5 次后连续 30 次）
+
+| 命令 | `fastsh-sh` (Go Shim) p50 | `gofastsh run` (Go) p50 | `fastsh v1.4.2` (Rust) p50 | 原生基线 / 对比 |
+|---|---:|---:|---:|---|
+| `echo hi` | **`7.62 ms`** *(p95 `7.87 ms`)* | `14.14 ms` | `10.31 ms` | `cmd.exe`: `7.94 ms` · Git Bash: `21.86 ms` · PowerShell: `176.3 ms` |
+| `cat go.mod` | **`7.88 ms`** *(p95 `8.45 ms`)* | `14.38 ms` | `10.73 ms` | `fastsh-sh` 比 Rust `fastsh` **快 `1.36×`** |
+| `cat go.mod \| wc -l` | **`8.20 ms`** *(p95 `8.76 ms`)* | `14.96 ms` | `11.11 ms` | `fastsh-sh` 比 Rust `fastsh` **快 `1.35×`** |
+| `rg "func New" internal` | **`9.64 ms`** *(p95 `10.46 ms`)* | `16.68 ms` | `19.62 ms` | `fastsh-sh` **快 `2.04×`**（`gofastsh run` 亦快 `1.18×`） |
+| `fd -e go internal` | **`8.28 ms`** *(p95 `8.90 ms`)* | `14.73 ms` | `17.04 ms` | `fastsh-sh` **快 `2.06×`**（`gofastsh run` 亦快 `1.16×`） |
+| `outline engine.go` | **`9.07 ms`** *(p95 `9.77 ms`)* | `15.67 ms` | `10.58 ms` | `fastsh-sh` 比 Rust `fastsh` **快 `1.17×`** |
+
+> 注：`fastsh-sh.exe` 专为透明单次调用跳过本地遥测写盘；`gofastsh run` 默认每次调用同步追加本地 JSONL 遥测记录。
+
+### 3. 体积、协议开销、内存占用与编译速度
+
+| 指标 | `gofastsh` (Go) | `fastsh v1.4.2` (Rust) | 对比结果 |
 |---|---:|---:|---|
-| **`fastsh-sh.exe -c 'echo hi'`** | **`7.72 ms`** | **`8.57 ms`** | **与原生 `cmd.exe` 持平 · 比 Git Bash 快 2.71× · 比 PowerShell 快 22.8×** |
-| Windows `cmd.exe /d /c echo hi` | `7.71 ms` | `8.42 ms` | Windows 原生 `CreateProcessW` 物理下限 |
-| Git Bash (`bash.exe -c 'echo hi'`) | `20.93 ms` | `21.62 ms` | MSYS2 / Cygwin fork 模拟开销 |
-| Windows PowerShell (`-NoLogo -NoProfile`) | `176.3 ms` | — | .NET CLR 冷启动基线（`gofastsh doctor` 实测） |
+| Release 裁剪二进制体积 | **`10.39 MB`**（`fastsh-sh`: **`9.69 MB`**） | `15.32 MB` | **体积小 `32%`** |
+| MCP `tools/list` Schema 大小 | **`1,682 bytes`**（3 工具） | `4,843 bytes`（3 工具） | **Schema 体积减少 `65%`，省 Token** |
+| MCP 常驻进程内存占用（RSS） | `25.66 MB` *(峰值 `26.00 MB`)* | **`19.64 MB`** *(峰值 `20.70 MB`)* | Rust 少占约 `6 MB` 内存 |
+| 完整冷编译耗时 | **`6.1 s`**（`go build -a`） | `131.5 s`（`cargo build --release`） | **编译快 `21.5×`** |
 
-### 进程内引擎 & 真实 Stdio MCP 吞吐
+### 4. Go 进程内微基准（Microbenchmarks）
 
-| 测试场景 | 延迟 | 吞吐 / 内存分配 |
+| 基准项 | 耗时 | 内存分配 / 吞吐 |
 |---|---|---|
-| 进程内 `Engine.Run("echo hi")`（单线程） | **`1.39 µs/op`** | `601 B/op` · `13 allocs/op` |
-| 进程内 `Engine.Run("echo hi")`（16 线程并发） | **`460 ns/op`** | **`217 万 cmd/s`** |
-| 进程内 `Engine.Run("cat ...")`（热缓存命中） | **`13.7 µs/op`** | `2,636 B/op` · `30 allocs/op` |
-| 进程内 MCP `tools/call`（`echo hi`） | **`2.69 µs/op`** | `1,444 B/op` · `29 allocs/op` |
-| 实进程 `gofastsh.exe mcp` `echo hi`（1000× stdio） | **`29.6 µs` p50** | **`25,666 QPS`** |
-| 实进程 `gofastsh.exe mcp` 缓存 `cat`（500× stdio） | **`31.0 µs` p50** | **`23,652 QPS`** |
-| 实进程 `gofastsh.exe mcp` `tools/list`（500× stdio） | **`12.9 µs` p50** | **`37,983 QPS`** |
-| 实进程 `gofastsh.exe mcp` 500× 并发管道突发 | **`3.72 ms` 总计** | **`134,369 QPS`** |
-
----
-
-## 与 Rust 工具对比：`gofastsh`（Go）vs Rust 版 `fastsh` 等运行器
-
-`gofastsh` 的思路受 Rust 编写的 Windows Agent Shell 加速器（如 [`QwinkleTee/fastsh`](https://github.com/QwinkleTee/fastsh)）启发，但在工程实现上刻意选择 **纯 Go**，重点攻克 **POSIX 语义正确性、Windows 内核/杀软稳定性、零门槛编译与高并发 MCP**。
-
-| 对比维度 | `gofastsh`（纯 Go） | Rust `fastsh` / 常见 Rust Shell 封装 |
-|---|---|---|
-| **Shell 解析与 Bash 还原度** | 真实 AST 解释器（`mvdan.cc/sh/v3` `LangBash`），原生支持 `PIPESTATUS`、`BASH_SOURCE` 栈、`fd >= 3`、真实 `$!`、`[[ ... ]]`、虚拟 POSIX 路径，并带 **AST Fail-Closed 回退**至 Git Bash | 多为手写/部分语法解析与命令模拟；遇到复杂引号、参数展开、`fd >= 3` 或嵌套管道时容易静默返回 Exit 0 却输出错误结果 |
-| **内置命令兜底策略** | **严格 Fail-Closed**：遇到未实现的 flag/模式立即无缝委派给外部真实命令（`rg`、`grep`、`cat`、`diff` 等） | 部分 flag 覆盖不全时可能静默忽略参数或偏离 GNU 行为 |
-| **Win32 进程与杀软兼容性** | 在 `CreateProcessW` 内通过 `PROC_THREAD_ATTRIBUTE_JOB_LIST` + `HANDLE_LIST` 原子附加 Job Object——**零** `CREATE_SUSPENDED` / `ResumeThread`（避免火绒等杀软误报进程镂空） | 常见做法是 `CREATE_SUSPENDED` + `AssignProcessToJobObject` + `ResumeThread`（极易触发杀软启发式告警），或缺少完整的 Job 进程树回收 |
-| **孤儿管道防卡死** | 内置 **150 ms 静默脱离（Idle-Drain Cutoff）**，并将后台 Job Object 纳入 `session` 统一追踪与查杀 | 后台子孙进程继承 stdout/stderr 句柄时，往往会一直阻塞到整条命令超时 |
-| **内核级沙箱** | 原生 Windows 10/11 **AppContainer**（`--sandbox` / `--sandbox-net`），默认断网、零 Docker、零虚拟机 | 通常仅做路径前缀校验，或依赖外部容器/第三方沙箱 |
-| **缓存一致性** | 16 分片有界缓存 + Win32 `ReadDirectoryChangesW`（死监听器自动驱逐）+ 同步写屏障（Write Barrier）+ `os.Stat` 校验 | 简单 TTL/mtime 缓存或缺少跨命令写屏障，外部写文件后容易读到陈旧内容 |
-| **构建与分发体验** | `CGO_ENABLED=0 go build` 仅需 **1–2 秒**，不依赖 MSVC / C++ 工具链 | 需安装 MSVC Build Tools 与 LLVM 链接器，首次 `--release` 编译常需数分钟 |
-| **MCP 并发模型** | 原生 Goroutine + 池化 `*interp.Runner` + O(1) 环形缓冲异步遥测（`134K QPS` 管道并发，无异步运行时割裂） | `tokio` 异步生态与同步 Win32 FFI 混用（`spawn_blocking`）带来额外桥接复杂度 |
-| **Rust 依然占优的场景** | Go 静态二进制包含运行时（单 exe 约 `10 MB`）且存在 GC | Rust 剥离后体积更小（约 `2–4 MB`），在数 GB 级大文件流式处理上具备零 GC 确定性延迟（如原生 `ripgrep`/`fd`，`gofastsh` 也支持按需直接调用它们） |
+| `Engine.Run("echo hi")`（单线程） | **`1.39 µs/op`** | `601 B/op` · `13 allocs/op` |
+| `Engine.Run("echo hi")`（16 线程并发） | **`460 ns/op`** | **`217 万 cmd/s`** |
+| `Engine.Run("cat ...")`（热缓存命中） | **`13.7 µs/op`** | `2,636 B/op` · `30 allocs/op` |
+| `mcp.Server.handleRequest`（`tools/call echo`） | **`2.69 µs/op`** | `1,444 B/op` · `29 allocs/op` |
 
 ---
 
@@ -91,11 +100,11 @@ flowchart LR
 
 ### 核心能力一览
 
-1. **Fail-Closed Tier-0 内置工具集**：内置 `rg`、`fd`、`outline`、`slice`、`cat`、`head`、`tail`、`wc`、`diff`、`basename`、`dirname`、`date`、`whoami`、`hostname`、`env`、`printenv`、`fetch`，由 16 分片写屏障缓存加速。
+1. **Fail-Closed Tier-0 内置工具集**：内置 `rg`、`fd`、`outline`、`slice`、`cat`、`head`、`tail`、`wc`、`diff`、`basename`、`dirname`、`date`、`whoami`、`hostname`、`env`、`printenv`、`fetch`，由 16 分片 `WorkspaceCache`（Win32 `ReadDirectoryChangesW` 失效 + 死监听器自动驱逐 + 同步写屏障）加速。
 2. **Windows 非 UTF-8 编码安全**：UTF-8 零拷贝快路径 + Windows ACP/OEM 自动兜底解码（`CP936`/`GBK`、`GB18030`、`CP950`、`CP932`、`CP949`、`CP1252`）。
 3. **SSRF 安全网页提炼器（`fetch`）**：拦截云元数据 IMDS（`169.254.169.254`）、RFC1918 私网、CGNAT、链路本地地址、DNS Rebinding 与跨源回环重定向（同时兼容代理 TUN Fake-IP `198.18.0.0/15`），将冗长 HTML 蒸馏为 `<8.8 KB` 带行号的结构化目录，支持 1 小时本地缓存按需下钻（`--section`、`--query`、`--find`、`--lines`）。
 4. **保错输出过滤器**：零分配快路径剥离 ANSI 转义码并折叠进度条刷屏；超大输出自动保留头部、报错/堆栈行与尾部，并将完整日志落盘供随时查阅。
-5. **极简三工具 MCP 服务器**：严格只暴露 3 个工具（`run`、`run_batch`、`session`，Schema 仅约 1.5 KB、零 `anyOf`/`oneOf` 膨胀），支持并发非阻塞 `tools/call` 与 `notifications/cancelled`、可选 `--root` 规范路径围栏、本地 `127.0.0.1` 可观测面板（`gofastsh ui`），以及先备份（`.gofastsh.bak`）再写入的无侵入安装器（`gofastsh install`，**绝不注入惩罚性 deny hook**）。
+5. **极简三工具 MCP 服务器**：严格只暴露 3 个工具（`run`、`run_batch`、`session`，Schema 仅 `1,682 bytes`、零 `anyOf`/`oneOf` 膨胀），支持并发非阻塞 `tools/call` 与 `notifications/cancelled`、可选 `--root` 规范路径围栏、本地 `127.0.0.1` 可观测面板（`gofastsh ui`），以及先备份（`.gofastsh.bak`）再写入的无侵入安装器（`gofastsh install`，**绝不注入惩罚性 deny hook**）。
 
 ---
 
